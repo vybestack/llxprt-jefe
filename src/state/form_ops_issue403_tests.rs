@@ -170,7 +170,8 @@ fn submit_new_agent_allows_colliding_work_dir_across_different_repositories() {
 }
 
 #[test]
-fn submit_new_agent_rejects_colliding_work_dir() {
+fn submit_new_agent_allows_colliding_work_dir_same_repository() {
+    // Issue #784: two agents in the same repository may share a work dir.
     let repo = seed_repository();
     let mut state = AppState::test_fixture();
     state.repositories = vec![repo];
@@ -186,16 +187,55 @@ fn submit_new_agent_rejects_colliding_work_dir() {
     state = state.apply(AppEvent::SubmitForm).committed_pure();
 
     assert!(
-        matches!(state.modal, ModalState::NewAgent { .. }),
-        "modal should stay open on work-dir collision"
+        matches!(state.modal, ModalState::None),
+        "modal should close when work dir is shared across agents in one repository"
     );
+    assert!(state.error_message.is_none());
+    assert_eq!(state.agents.len(), 2);
+}
+
+#[test]
+fn submit_edit_agent_allows_colliding_work_dir_same_repository() {
+    // Issue #784: editing an agent to a sibling's work dir is accepted.
+    let repo = seed_repository();
+    let mut state = AppState::test_fixture();
+    state.repositories = vec![repo];
+    state.agents.push(existing_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "alpha",
+        "/tmp/repo-1/shared",
+    ));
+    let beta = existing_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "beta",
+        "/tmp/repo-1/beta",
+    );
+    let beta_id = beta.id.clone();
+    state.agents.push(beta);
+
+    state = state
+        .apply(AppEvent::OpenEditAgent(beta_id.clone()))
+        .committed_pure();
+    let ModalState::EditAgent { fields, .. } = &mut state.modal else {
+        panic!("expected EditAgent modal, got {:?}", state.modal);
+    };
+    fields.work_dir = "/tmp/repo-1/shared".to_owned();
+    state = state.apply(AppEvent::SubmitForm).committed_pure();
+
     assert!(
-        state
-            .error_message
-            .as_deref()
-            .is_some_and(|m| m.contains("already used by agent"))
+        matches!(state.modal, ModalState::None),
+        "modal should close when edited work dir collides with a sibling"
     );
-    assert_eq!(state.agents.len(), 1);
+    assert!(state.error_message.is_none());
+    let beta_updated = state
+        .agents
+        .iter()
+        .find(|a| a.id == beta_id)
+        .unwrap_or_else(|| panic!("beta agent should exist"));
+    assert_eq!(
+        beta_updated.work_dir,
+        std::path::PathBuf::from("/tmp/repo-1/shared")
+    );
 }
 
 #[test]

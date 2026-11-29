@@ -71,9 +71,7 @@ impl AppState {
         }
         let next_display_index = self.agents.len() + 1;
         if let Some(repository) = self.repository_by_id(repository_id).cloned() {
-            if let Err(message) =
-                self.validate_new_agent_uniqueness(repository_id, fields, &repository)
-            {
+            if let Err(message) = self.validate_new_agent_uniqueness(repository_id, fields) {
                 self.error_message = Some(message);
                 return;
             }

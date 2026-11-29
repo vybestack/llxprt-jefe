@@ -1,12 +1,11 @@
-//! Issue #403 form validation helpers: duplicate agent name prevention,
-//! work-dir collision detection, and version whitespace validation.
+//! Issue #403 form validation helpers: duplicate agent name prevention and
+//! version whitespace validation.
 //!
 //! Extracted from `form_ops.rs` to keep that module under the source-size
 //! limit. These are associated-function validators called by the submit
 //! paths in `form_ops.rs`.
 
 use crate::domain::{AgentId, Repository, RepositoryId};
-use crate::services::local_paths_equivalent;
 use crate::state::AppState;
 use crate::state::types::AgentFormFields;
 
@@ -34,15 +33,13 @@ impl AppState {
     }
 
     /// Check that no existing agent in the same repository has the same name
-    /// (case-insensitive, trimmed) or a colliding work directory (issue #403
-    /// Bug 1).
+    /// (case-insensitive, trimmed) (issue #403 Bug 1).
     pub(super) fn validate_new_agent_uniqueness(
         &self,
         repository_id: &RepositoryId,
         fields: &AgentFormFields,
-        repository: &Repository,
     ) -> Result<(), String> {
-        Self::check_agent_uniqueness(None, repository_id, fields, repository, &self.agents)
+        Self::check_agent_uniqueness(None, repository_id, fields, &self.agents)
     }
 
     /// Same as [`validate_new_agent_uniqueness`] but excludes the agent
@@ -53,10 +50,10 @@ impl AppState {
         fields: &AgentFormFields,
         repository: &Repository,
     ) -> Result<(), String> {
-        Self::check_agent_uniqueness(Some(id), &repository.id, fields, repository, &self.agents)
+        Self::check_agent_uniqueness(Some(id), &repository.id, fields, &self.agents)
     }
 
-    /// Shared collision-check logic for new and edit agent validation.
+    /// Shared name-uniqueness check logic for new and edit agent validation.
     ///
     /// When `exclude_id` is `Some`, that agent is skipped (edit mode). The
     /// `repository_id` is the target repository for the agent being
@@ -65,12 +62,10 @@ impl AppState {
         exclude_id: Option<&AgentId>,
         repository_id: &RepositoryId,
         fields: &AgentFormFields,
-        repository: &Repository,
         agents: &[crate::domain::Agent],
     ) -> Result<(), String> {
         let new_name = fields.name.trim().to_lowercase();
         let new_name_display = fields.name.trim().to_owned();
-        let new_work_dir = Self::validated_agent_work_dir(repository, &fields.work_dir);
         for agent in agents {
             if Some(&agent.id) == exclude_id {
                 continue;
@@ -81,14 +76,6 @@ impl AppState {
             if !new_name.is_empty() && agent.name.trim().to_lowercase() == new_name {
                 return Err(format!(
                     "An agent named '{new_name_display}' already exists in this repository"
-                ));
-            }
-            if let Some(ref new_dir) = new_work_dir
-                && local_paths_equivalent(std::path::Path::new(new_dir), &agent.work_dir)
-            {
-                return Err(format!(
-                    "Work directory '{}' is already used by agent '{}'",
-                    new_dir, agent.name
                 ));
             }
         }
