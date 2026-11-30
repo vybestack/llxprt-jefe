@@ -70,7 +70,7 @@
     },
     {
       "op": "text",
-      "text": "/tmp/issue784-shared"
+      "text": "."
     },
     {
       "op": "key",
@@ -245,7 +245,7 @@
     },
     {
       "op": "text",
-      "text": "/tmp/issue784-shared"
+      "text": "."
     },
     {
       "op": "key",
@@ -415,7 +415,7 @@
     },
     {
       "op": "text",
-      "text": "/tmp/issue784-shared"
+      "text": "."
     },
     {
       "op": "key",
@@ -434,7 +434,42 @@
         "alpha",
         "beta"
       ],
-      "absent": []
+      "absent": [
+        "New Agent"
+      ]
+    },
+    {
+      "op": "assert-file",
+      "file": {
+        "path": "config/state.json",
+        "exists": true
+      }
+    },
+    {
+      "op": "key",
+      "key": "q",
+      "modifiers": [
+        "control"
+      ]
+    },
+    {
+      "op": "restart"
+    },
+    {
+      "op": "wait",
+      "source": "frame",
+      "literal": "LLxprt Jefe",
+      "timeout_ms": 20000
+    },
+    {
+      "op": "assert-frame",
+      "contains": [
+        "alpha",
+        "beta"
+      ],
+      "absent": [
+        "New Agent"
+      ]
     },
     {
       "op": "finish"

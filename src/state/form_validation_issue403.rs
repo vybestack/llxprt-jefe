@@ -6,6 +6,7 @@
 //! paths in `form_ops.rs`.
 
 use crate::domain::{AgentId, Repository, RepositoryId};
+use crate::services::local_paths_equivalent;
 use crate::state::AppState;
 use crate::state::types::AgentFormFields;
 
@@ -33,13 +34,15 @@ impl AppState {
     }
 
     /// Check that no existing agent in the same repository has the same name
-    /// (case-insensitive, trimmed) (issue #403 Bug 1).
+    /// (case-insensitive, trimmed), and preserve the transient directory
+    /// protection from issue #403.
     pub(super) fn validate_new_agent_uniqueness(
         &self,
         repository_id: &RepositoryId,
         fields: &AgentFormFields,
+        repository: &Repository,
     ) -> Result<(), String> {
-        Self::check_agent_uniqueness(None, repository_id, fields, &self.agents)
+        Self::check_agent_uniqueness(None, repository_id, fields, repository, &self.agents)
     }
 
     /// Same as [`validate_new_agent_uniqueness`] but excludes the agent
@@ -50,10 +53,10 @@ impl AppState {
         fields: &AgentFormFields,
         repository: &Repository,
     ) -> Result<(), String> {
-        Self::check_agent_uniqueness(Some(id), &repository.id, fields, &self.agents)
+        Self::check_agent_uniqueness(Some(id), &repository.id, fields, repository, &self.agents)
     }
 
-    /// Shared name-uniqueness check logic for new and edit agent validation.
+    /// Shared uniqueness check logic for new and edit agent validation.
     ///
     /// When `exclude_id` is `Some`, that agent is skipped (edit mode). The
     /// `repository_id` is the target repository for the agent being
@@ -62,10 +65,19 @@ impl AppState {
         exclude_id: Option<&AgentId>,
         repository_id: &RepositoryId,
         fields: &AgentFormFields,
+        repository: &Repository,
         agents: &[crate::domain::Agent],
     ) -> Result<(), String> {
         let new_name = fields.name.trim().to_lowercase();
         let new_name_display = fields.name.trim().to_owned();
+        let new_work_dir = Self::validated_agent_work_dir(repository, &fields.work_dir);
+        let edited_agent_is_transient = exclude_id.is_some_and(|id| {
+            agents
+                .iter()
+                .find(|agent| &agent.id == id)
+                .is_some_and(crate::domain::Agent::is_transient)
+        });
+
         for agent in agents {
             if Some(&agent.id) == exclude_id {
                 continue;
@@ -76,6 +88,16 @@ impl AppState {
             if !new_name.is_empty() && agent.name.trim().to_lowercase() == new_name {
                 return Err(format!(
                     "An agent named '{new_name_display}' already exists in this repository"
+                ));
+            }
+            // Transient workdirs are cleaned up automatically, so they cannot be shared.
+            if let Some(new_dir) = &new_work_dir
+                && (edited_agent_is_transient || agent.is_transient())
+                && local_paths_equivalent(std::path::Path::new(new_dir), &agent.work_dir)
+            {
+                return Err(format!(
+                    "Work directory '{}' cannot be shared when either agent is transient (conflict with '{}')",
+                    new_dir, agent.name
                 ));
             }
         }

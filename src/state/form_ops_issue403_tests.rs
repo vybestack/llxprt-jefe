@@ -355,3 +355,152 @@ fn submit_new_agent_clears_stale_error_on_success() {
     assert!(state.error_message.is_none());
     assert_eq!(state.agents.len(), 2);
 }
+
+fn existing_transient_agent(
+    repo_id: &RepositoryId,
+    name: &str,
+    work_dir: &std::path::Path,
+) -> Agent {
+    let mut agent = existing_agent(repo_id, name, &work_dir.to_string_lossy());
+    agent.origin = crate::domain::AgentOrigin::Transient;
+    agent
+}
+
+fn agent_by_id<'a>(state: &'a AppState, id: &crate::domain::AgentId) -> &'a Agent {
+    state
+        .agents
+        .iter()
+        .find(|agent| agent.id == *id)
+        .unwrap_or_else(|| panic!("agent {id:?} should exist"))
+}
+
+#[test]
+fn submit_new_agent_rejects_transient_sibling_work_dir() {
+    let repo = seed_repository();
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let shared = tmp.path().join("shared");
+
+    let mut state = AppState::test_fixture();
+    state.repositories = vec![repo];
+    state.agents.push(existing_transient_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "temp",
+        &shared,
+    ));
+
+    open_new_agent_form(&mut state, &RepositoryId("repo-1".to_owned()));
+    set_form_fields(&mut state.modal, "beta", &shared.to_string_lossy());
+    state = state.apply(AppEvent::SubmitForm).committed_pure();
+
+    assert!(
+        matches!(state.modal, ModalState::NewAgent { .. }),
+        "modal should stay open on transient sibling work dir"
+    );
+    assert!(
+        state
+            .error_message
+            .as_deref()
+            .is_some_and(|m| m.contains("transient")),
+        "error should mention transient: {:?}",
+        state.error_message
+    );
+    assert_eq!(state.agents.len(), 1, "no new agent should be added");
+}
+
+#[test]
+fn submit_edit_agent_rejects_transient_sibling_work_dir() {
+    let repo = seed_repository();
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let shared = tmp.path().join("shared");
+
+    let mut state = AppState::test_fixture();
+    state.repositories = vec![repo];
+    state.agents.push(existing_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "alpha",
+        &tmp.path().join("alpha").to_string_lossy(),
+    ));
+    state.agents.push(existing_transient_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "temp",
+        &shared,
+    ));
+    let alpha_id = state.agents[0].id.clone();
+
+    state = state
+        .apply(AppEvent::OpenEditAgent(alpha_id.clone()))
+        .committed_pure();
+    let ModalState::EditAgent { fields, .. } = &mut state.modal else {
+        panic!("expected EditAgent modal, got {:?}", state.modal);
+    };
+    fields.work_dir = shared.to_string_lossy().into_owned();
+    state = state.apply(AppEvent::SubmitForm).committed_pure();
+
+    assert!(
+        matches!(state.modal, ModalState::EditAgent { .. }),
+        "modal should stay open on transient sibling work dir"
+    );
+    assert!(
+        state
+            .error_message
+            .as_deref()
+            .is_some_and(|m| m.contains("transient")),
+        "error should mention transient: {:?}",
+        state.error_message
+    );
+    let alpha = agent_by_id(&state, &alpha_id);
+    assert_eq!(
+        alpha.work_dir,
+        tmp.path().join("alpha"),
+        "edited agent's work_dir must not change on rejection"
+    );
+}
+
+#[test]
+fn submit_edit_transient_agent_rejects_persistent_sibling_work_dir() {
+    let repo = seed_repository();
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let shared = tmp.path().join("shared");
+
+    let mut state = AppState::test_fixture();
+    state.repositories = vec![repo];
+    state.agents.push(existing_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "alpha",
+        &shared.to_string_lossy(),
+    ));
+    state.agents.push(existing_transient_agent(
+        &RepositoryId("repo-1".to_owned()),
+        "temp",
+        &tmp.path().join("beta"),
+    ));
+    let temp_id = state.agents[1].id.clone();
+
+    state = state
+        .apply(AppEvent::OpenEditAgent(temp_id.clone()))
+        .committed_pure();
+    let ModalState::EditAgent { fields, .. } = &mut state.modal else {
+        panic!("expected EditAgent modal, got {:?}", state.modal);
+    };
+    fields.work_dir = shared.to_string_lossy().into_owned();
+    state = state.apply(AppEvent::SubmitForm).committed_pure();
+
+    assert!(
+        matches!(state.modal, ModalState::EditAgent { .. }),
+        "modal should stay open when a transient agent is moved into a persistent sibling's dir"
+    );
+    assert!(
+        state
+            .error_message
+            .as_deref()
+            .is_some_and(|m| m.contains("transient")),
+        "error should mention transient: {:?}",
+        state.error_message
+    );
+    let transient_agent = agent_by_id(&state, &temp_id);
+    assert_eq!(
+        transient_agent.work_dir,
+        tmp.path().join("beta"),
+        "transient agent's work_dir must not change on rejection"
+    );
+}
