@@ -203,9 +203,10 @@ function Get-Sha256([string]$Path) {
 }
 
 function Assert-StagedBinaryChecksum([string]$StageDir) {
+    $stagedBinary = Join-Path $StageDir $BinaryName
     $checksumPath = Join-Path $StageDir $ChecksumName
     if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
-        return
+        return (Get-Sha256 $stagedBinary)
     }
 
     $checksumText = (Get-Content -LiteralPath $checksumPath -Raw).Trim()
@@ -218,9 +219,36 @@ function Assert-StagedBinaryChecksum([string]$StageDir) {
     }
 
     $expected = $match.Groups[1].Value.ToLowerInvariant()
-    $actual = Get-Sha256 (Join-Path $StageDir $BinaryName)
+    $actual = Get-Sha256 $stagedBinary
     if ($actual -ne $expected) {
         throw "$BinaryName checksum mismatch: expected $expected, got $actual"
+    }
+    return $actual
+}
+
+function Invoke-StagedVersionProbe([string]$StagedBinary, [string]$StagedHash) {
+    # Keep executable image handles out of the directory that will be renamed.
+    $probeDir = "$InstallDir.probe-$PID-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $probeDir | Out-Null
+    try {
+        $probeBinary = Join-Path $probeDir $BinaryName
+        Copy-Item -LiteralPath $StagedBinary -Destination $probeBinary
+        $probeHash = Get-Sha256 $probeBinary
+        if ($probeHash -ne $StagedHash) {
+            throw "$BinaryName version probe copy checksum mismatch: expected $StagedHash, got $probeHash"
+        }
+
+        $version = & $probeBinary --version 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "staged $BinaryName failed --version with exit $LASTEXITCODE`: $version"
+        }
+        return ($version | Out-String).Trim()
+    } finally {
+        try {
+            Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "could not remove Jefe version probe at $probeDir`: $_" -WarningAction Continue
+        }
     }
 }
 
@@ -234,12 +262,8 @@ function New-StagedInstall([string]$StageDir, [bool]$PathAdded) {
     }
     Write-OwnerMetadata $StageDir $PathAdded
 
-    Assert-StagedBinaryChecksum $StageDir
-    $version = & (Join-Path $StageDir $BinaryName) --version 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "staged $BinaryName failed --version with exit $LASTEXITCODE`: $version"
-    }
-    return ($version | Out-String).Trim()
+    $stagedHash = Assert-StagedBinaryChecksum $StageDir
+    return (Invoke-StagedVersionProbe (Join-Path $StageDir $BinaryName) $stagedHash)
 }
 
 function Publish-Jefe([bool]$RequireExisting) {
