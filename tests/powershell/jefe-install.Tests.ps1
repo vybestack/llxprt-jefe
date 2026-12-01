@@ -34,7 +34,11 @@ public static class FixtureJefe {
     }
 }
 '@
-Add-Type -TypeDefinition $fixtureSource -OutputAssembly $script:FixtureExe -OutputType ConsoleApplication
+$fixtureType = Add-Type -TypeDefinition $fixtureSource -OutputAssembly $script:FixtureExe -OutputType ConsoleApplication -PassThru -ErrorAction Stop
+
+# Use the path spelling reported by the executable for every fixture path comparison.
+$script:FixtureExe = $fixtureType.Assembly.Location
+$script:TestRoot = Split-Path -Parent $script:FixtureExe
 
 $tokens = $null
 $parseErrors = $null
@@ -440,16 +444,23 @@ Describe 'Jefe version probe publication boundary' {
     }
 
     It 'rejects a changed probe copy before launching or replacing a legacy install' {
+        $script:ProbeCopyMutationCount = 0
         Mock Copy-Item {
             param($LiteralPath, $Destination)
+            $script:ProbeCopyMutationCount++
             Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
             [IO.File]::AppendAllText($Destination, 'changed after copy')
         } -ParameterFilter {
-            (Split-Path -Parent $LiteralPath) -like "$script:ProbeInstall.stage-*" -and
-                (Split-Path -Leaf $LiteralPath) -eq 'jefe.exe'
+            $sourceParent = Split-Path -Parent $LiteralPath
+            $destinationParent = Split-Path -Parent $Destination
+            $sourceParent.StartsWith("${script:ProbeInstall}.stage-", [StringComparison]::OrdinalIgnoreCase) -and
+                $destinationParent.StartsWith("${script:ProbeInstall}.probe-", [StringComparison]::OrdinalIgnoreCase) -and
+                (Split-Path -Leaf $LiteralPath) -eq 'jefe.exe' -and
+                (Split-Path -Leaf $Destination) -eq 'jefe.exe'
         }
 
         { Publish-Jefe $true } | Should Throw 'version probe copy checksum mismatch'
+        $script:ProbeCopyMutationCount | Should Be 1
         (Test-Path -LiteralPath $script:ProbeMarker) | Should Be $false
         (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'previous.txt')) | Should Be 'previous install'
         @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' }).Count | Should Be 0
