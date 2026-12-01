@@ -347,3 +347,62 @@ fn e7_an_event_document_is_not_accepted_as_a_heartbeat() {
         .unwrap_or_else(|| panic!("kinds must not be interchangeable"));
     assert_eq!(error.code(), JspCode::EUnsupportedVersion);
 }
+
+#[test]
+fn e1_payload_free_event_variants_accept_only_their_type_member() {
+    for event_type in ["wait.resolved", "turn.started", "session.ended"] {
+        let document = format!(
+            concat!(
+                r#"{{"schema":1,"kind":"event","agent_id":"a","lifecycle_generation":1,"#,
+                r#""source_epoch":"e","source_sequence":1,"bridge_observed_ms":1,"event":{{"type":"{event_type}"}}}}"#
+            ),
+            event_type = event_type
+        );
+        assert!(
+            parse_event(document.as_bytes()).is_ok(),
+            "payload-free event {event_type} must parse without members"
+        );
+    }
+}
+
+#[test]
+fn e2_payload_free_event_variants_reject_every_extra_member() {
+    for event_type in ["wait.resolved", "turn.started", "session.ended"] {
+        let document = format!(
+            concat!(
+                r#"{{"schema":1,"kind":"event","agent_id":"a","lifecycle_generation":1,"#,
+                r#""source_epoch":"e","source_sequence":1,"bridge_observed_ms":1,"event":{{"type":"{event_type}","unexpected":true}}}}"#
+            ),
+            event_type = event_type
+        );
+        let error = parse_event(document.as_bytes())
+            .err()
+            .unwrap_or_else(|| panic!("payload-free event {event_type} must reject extra members"));
+        assert_eq!(
+            error.code(),
+            JspCode::EClosedShape,
+            "payload-free event {event_type} extra members must fail closed"
+        );
+    }
+}
+
+#[test]
+fn e2_populated_event_and_type_discriminator_remain_closed() {
+    for event in [
+        r#"{"type":"activity.changed","state":"acting","unexpected":true}"#,
+        r#"{"type":"unknown.event"}"#,
+        r#"{"type":"turn.started","type":"session.ended"}"#,
+    ] {
+        let document = format!(
+            concat!(
+                r#"{{"schema":1,"kind":"event","agent_id":"a","lifecycle_generation":1,"#,
+                r#""source_epoch":"e","source_sequence":1,"bridge_observed_ms":1,"event":{event}}}"#
+            ),
+            event = event
+        );
+        let error = parse_event(document.as_bytes())
+            .err()
+            .unwrap_or_else(|| panic!("closed payload must reject {event}"));
+        assert_eq!(error.code(), JspCode::EClosedShape, "payload: {event}");
+    }
+}
