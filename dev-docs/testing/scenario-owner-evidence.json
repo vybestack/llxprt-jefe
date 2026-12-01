@@ -2883,7 +2883,7 @@
     },
     {
       "path": "tests/harness_v1.rs",
-      "sha256": "12b7e2dfed7b2fb2fa05a5fdd551f85319ae567798cb4a15c3f83312b85db6a0",
+      "sha256": "586ed1bc1cc5061e429475753df712d6cfac91c85a36efeecab8f46905013b3a",
       "mode": "100644",
       "criteria": [
         "CW00B-01",

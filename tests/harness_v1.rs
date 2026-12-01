@@ -543,15 +543,18 @@ fn unexpected_app_exit_fails_the_active_step_without_waiting_for_timeout() {
 
 #[test]
 fn nonzero_exit_after_observable_output_cannot_finish_green() {
+    // Release the child only after observing its output and file; otherwise
+    // the PTY reader can race the child's exit during the wait step.
     let json = format!(
         r##"{{"schema":1,"name":"nonzero-child","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
             "workspace":{{"mode":448,"dirs":[{{"path":"work","mode":493}}],
-                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf ready > ready.txt\nprintf 'WROTE\\n'\nexit 17\n"}},"mode":493}}],"env":[]}},
+                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf ready > ready.txt\nprintf 'WROTE\\n'\nIFS= read -r action && [ \"$action\" = exit ] || exit 18\nexit 17\n"}},"mode":493}}],"env":[]}},
             "steps":[
                 {{"op":"launch","argv":["${{workspace}}/work/fail.sh"],"env":[],"cwd":"work"}},
                 {{"op":"wait","source":"stdout","literal":"WROTE","timeout_ms":10000}},
                 {{"op":"assert-file","file":{{"path":"work/ready.txt","exists":true,"content":{{"utf8":"ready"}}}}}},
+                {{"op":"text","text":"exit\n"}},
                 {{"op":"finish"}}
             ],"secrets":[]}}"##,
         current_platform()
@@ -583,10 +586,11 @@ fn declared_nonzero_exit_can_finish_green() {
         r##"{{"schema":1,"name":"expected-nonzero-child","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
             "workspace":{{"mode":448,"dirs":[{{"path":"work","mode":493}}],
-                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf 'WROTE\\n'\nexit 17\n"}},"mode":493}}],"env":[]}},
+                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf 'WROTE\\n'\nIFS= read -r action && [ \"$action\" = exit ] || exit 18\nexit 17\n"}},"mode":493}}],"env":[]}},
             "steps":[
                 {{"op":"launch","argv":["${{workspace}}/work/fail.sh"],"env":[],"cwd":"work"}},
                 {{"op":"wait","source":"stdout","literal":"WROTE","timeout_ms":10000}},
+                {{"op":"text","text":"exit\n"}},
                 {{"op":"finish","expected_exit_code":17}}
             ],"secrets":[]}}"##,
         current_platform()

@@ -5,7 +5,7 @@
     "phase": "post-S5",
     "status": "GREEN",
     "base_revision": "a020ea6edf3f2b71d8cad1f7895850b5b8c96eb9",
-    "artifact_set_sha256": "5040a9e7b4553fe570c08a317f2ef492679c1c7078bdfef406b098f5a0b8b325"
+    "artifact_set_sha256": "b0e7caec3be9d531f7c80b910471c0df06d5c10a6eb3b263682b8efd25b218fa"
   },
   "artifacts": [
     {
@@ -34,7 +34,7 @@
     },
     {
       "path": "dev-docs/testing/issue704-owner-evidence.json",
-      "sha256": "099433c815452a59d840bc8ecf11d68704fe634dd8a451fad9007d006271e344",
+      "sha256": "128a547cd744440904ee052a11db8605df97604ae876db47a6792166e96dc3a2",
       "mode": "100644",
       "criteria": [
         "CWR2-11"
@@ -50,7 +50,7 @@
     },
     {
       "path": "dev-docs/testing/scenario-owner-evidence.json",
-      "sha256": "a5e50b0ecdbbee2108785b8c479ffa6252b4d7c7c4933b4bb052c0d85f8826be",
+      "sha256": "fcdeddf6646c13df32b2762985cca6919418a0ca21935487420e774ec1e036e6",
       "mode": "100644",
       "criteria": [
         "CWR2-11"

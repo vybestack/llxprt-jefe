@@ -69,3 +69,9 @@ Restore the existing lint, coverage, and Windows identity-test jobs on Rust 1.10
 - The #789 prerequisite is included in the CI repair branch. Its settings regression changes a source file recorded by the #705 owner-evidence ledger. Only that source pin and the ledger aggregate were refreshed for #789; the scenario manifest was not changed.
 - Deferred finding: #788 tracks the separate border test race. No retry or bypass is authorized for that report.
 - Keep fixes within the acceptance rows and the #789 prerequisite. No workflow/config/dependency edits are authorized.
+
+## PR #790 Linux coverage follow-up
+
+- RED: the old fixture exited with code 17 before the stdout wait observed `WROTE`. The controlled local PTY run reproduced Linux CI's HAR-E005 (harness exit 4) at `wait`, where the existing assertion requires `finish`. See `tmp/ci790-linux-followup/red-controlled.log`.
+- The two exit fixtures now block on PTY input. The runner sends `exit\n` after observing `WROTE` and, in the undeclared case, confirming the exact `ready.txt` bytes. The child exits 17 only after that release. The undeclared, declared, and mismatched exit assertions, the 10000 ms wait bound, and the early-exit and teardown probes are unchanged.
+- The tracked changes are limited to this note, `tests/harness_v1.rs`, and five dependent owner-evidence digests. Local coverage is separate from exact-head Linux CI. OCR skipped per Andrew (2026-10-09).
