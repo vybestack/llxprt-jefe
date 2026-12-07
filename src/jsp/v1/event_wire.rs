@@ -11,7 +11,10 @@
 //! `#[serde(flatten)]`, because flattening silently disables
 //! `deny_unknown_fields` and would reopen the envelope.
 
+use std::fmt;
+
 use serde::Deserialize;
+use serde::de::{self, Deserializer, MapAccess, Visitor};
 
 use super::wire::{AcceptedSchema, TodoItemWire};
 
@@ -75,8 +78,10 @@ pub enum EventPayloadWire {
     #[serde(rename = "wait.opened")]
     WaitOpened { reason: String },
     #[serde(rename = "wait.resolved")]
+    #[serde(deserialize_with = "deserialize_empty_map")]
     WaitResolved {},
     #[serde(rename = "turn.started")]
+    #[serde(deserialize_with = "deserialize_empty_map")]
     TurnStarted {},
     #[serde(rename = "turn.ended")]
     TurnEnded { outcome: String },
@@ -94,5 +99,38 @@ pub enum EventPayloadWire {
     #[serde(rename = "source.error")]
     SourceError { summary: String, code: String },
     #[serde(rename = "session.ended")]
+    #[serde(deserialize_with = "deserialize_empty_map")]
     SessionEnded {},
+}
+
+/// Deserialize an internally tagged, payload-free event as an empty map.
+///
+/// Using a custom variant deserializer avoids Serde's empty field-identifier
+/// enum for zero-field struct variants while retaining the enum's closed-field
+/// policy for populated variants.
+fn deserialize_empty_map<'de, D>(deserializer: D) -> Result<(), D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct EmptyMap;
+
+    impl<'de> Visitor<'de> for EmptyMap {
+        type Value = ();
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an empty map")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            if map.next_key::<de::IgnoredAny>()?.is_some() {
+                return Err(de::Error::custom("expected an empty map"));
+            }
+            Ok(())
+        }
+    }
+
+    deserializer.deserialize_map(EmptyMap)
 }

@@ -931,3 +931,48 @@ fn active_package_screen_routes_its_provider_action_and_runtime_unavailability()
         }
     );
 }
+
+#[test]
+fn layout_editor_cancel_closes_only_an_open_editor_and_preserves_the_draft() {
+    use std::sync::Arc;
+
+    use crate::messages::settings::LayoutMessage;
+    use crate::state::layout_editor::LayoutEditorState;
+
+    let published = crate::test_support::published_workbench();
+    let screen = published
+        .screen_registry()
+        .screens()
+        .first()
+        .unwrap_or_else(|| panic!("test workbench must publish a screen"));
+    let mut state = super::AppState::new(Arc::clone(&published));
+    let screen_id = crate::domain::Id::parse(screen.id.as_str())
+        .unwrap_or_else(|error| panic!("screen id must be usable in the editor: {error}"));
+    let editor = LayoutEditorState::open(screen_id, screen.layout.clone());
+    state.settings_state.layout_editor = Some(editor);
+    let draft_token_before = state
+        .settings_state
+        .draft
+        .as_ref()
+        .map(super::SettingsDraft::token);
+
+    assert!(state.reduce_layout(LayoutMessage::Cancel));
+    assert!(state.settings_state.layout_editor.is_none());
+    assert_eq!(
+        state
+            .settings_state
+            .draft
+            .as_ref()
+            .map(super::SettingsDraft::token),
+        draft_token_before
+    );
+    assert!(!state.reduce_layout(LayoutMessage::Cancel));
+    assert_eq!(
+        state
+            .settings_state
+            .draft
+            .as_ref()
+            .map(super::SettingsDraft::token),
+        draft_token_before
+    );
+}

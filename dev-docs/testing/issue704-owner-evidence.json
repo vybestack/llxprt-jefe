@@ -28,7 +28,7 @@
     },
     {
       "path": "dev-docs/testing/scenario-owner-evidence.json",
-      "sha256": "45db50faa734cd81883983706d6fc42eb2eaf1cc94dc9f1848455985cf1b27bc",
+      "sha256": "c647638e6a330daf4e5af91209b44b98271642f8a229f70b11575bb27f91e53f",
       "mode": "100644",
       "criteria": [
         "CWR1-10"

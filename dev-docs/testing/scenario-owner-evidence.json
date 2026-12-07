@@ -2916,7 +2916,7 @@
     },
     {
       "path": "tests/harness_v1.rs",
-      "sha256": "4fbed76a2aad82ae950f9b1f5d5d77b68e62578dd0a81352df30b0bd31cbe6d3",
+      "sha256": "586ed1bc1cc5061e429475753df712d6cfac91c85a36efeecab8f46905013b3a",
       "mode": "100644",
       "criteria": [
         "CW00B-01",
@@ -2927,7 +2927,7 @@
     },
     {
       "path": "tests/harness_v1_fixtures.rs",
-      "sha256": "dfda357ac3481fd3485acd6326f57432f6c8993ab98b448607975950ddaeba97",
+      "sha256": "8fe18656b168f026ca7e4fbc2ea4bfdb8328b077421e4890de45e5467461b347",
       "mode": "100644",
       "criteria": [
         "CW00B-02",

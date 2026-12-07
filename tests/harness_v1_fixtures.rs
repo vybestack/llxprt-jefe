@@ -24,15 +24,6 @@ fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
 }
 
-fn bin_path(name: &str) -> PathBuf {
-    let mut path = std::env::current_exe().unwrap_or_else(|err| panic!("current_exe: {err}"));
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join(name)
-}
-
 fn host_binary(name: &str) -> PathBuf {
     let search_path = std::env::var_os("PATH")
         .unwrap_or_else(|| panic!("PATH must be available to locate {name}"));
@@ -72,9 +63,12 @@ fn run_fixture(name: &str) -> RunOutcome {
     let mut installs = vec![
         (
             "jefe-harness-probe".to_string(),
-            bin_path("jefe-harness-probe"),
+            PathBuf::from(env!("CARGO_BIN_EXE_jefe-harness-probe")),
         ),
-        ("jefe".to_string(), bin_path("jefe")),
+        (
+            "jefe".to_string(),
+            PathBuf::from(env!("CARGO_BIN_EXE_jefe")),
+        ),
     ];
     if name == "pr-delta-review.json" {
         installs.push(("gh".to_string(), repo_path("scripts/issue376-gh-shim.sh")));
@@ -105,7 +99,7 @@ fn run_fixture(name: &str) -> RunOutcome {
         installs.push(("tmux-real".to_string(), host_binary("tmux")));
     }
     let config = RunnerConfig {
-        shim_binary: bin_path("jefe-capture-shim"),
+        shim_binary: PathBuf::from(env!("CARGO_BIN_EXE_jefe-capture-shim")),
         installs,
     };
     run(&scenario, &config)
@@ -116,14 +110,17 @@ fn run_issue687_scenario(name: &str) -> RunOutcome {
     let json = load_scenario(&format!("dev-docs/tmux-scenarios/issue687/{name}"));
     let scenario = parse_scenario_v1(json.as_bytes())
         .unwrap_or_else(|err| panic!("{name} should parse: {err}"));
-    let mut installs = vec![("jefe".to_string(), bin_path("jefe"))];
+    let mut installs = vec![(
+        "jefe".to_string(),
+        PathBuf::from(env!("CARGO_BIN_EXE_jefe")),
+    )];
     if matches!(name, "session-continuity.json" | "config-isolation.json") {
         for binary in ["tmux", "cp", "chmod", "sleep"] {
             installs.push((binary.to_string(), host_binary(binary)));
         }
     }
     let config = RunnerConfig {
-        shim_binary: bin_path("jefe-capture-shim"),
+        shim_binary: PathBuf::from(env!("CARGO_BIN_EXE_jefe-capture-shim")),
         installs,
     };
     run(&scenario, &config)

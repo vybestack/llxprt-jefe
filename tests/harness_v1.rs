@@ -15,13 +15,12 @@ use jefe::harness::v1::redact::Redactor;
 use jefe::harness::v1::runner::{RunOutcome, RunnerConfig};
 use jefe::harness::v1::{HarnessError, parse_scenario_v1, run};
 
-fn bin_path(name: &str) -> PathBuf {
-    let mut path = std::env::current_exe().unwrap_or_else(|err| panic!("current_exe: {err}"));
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join(name)
+fn capture_shim_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_jefe-capture-shim"))
+}
+
+fn harness_probe_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_jefe-harness-probe"))
 }
 
 struct Sentinel(Child);
@@ -61,7 +60,7 @@ fn run_scenario(json: &str) -> RunOutcome {
     let scenario =
         parse_scenario_v1(json.as_bytes()).unwrap_or_else(|err| panic!("should parse: {err}"));
     let config = RunnerConfig {
-        shim_binary: bin_path("jefe-capture-shim"),
+        shim_binary: capture_shim_path(),
         installs: Vec::new(),
     };
     let outcome = run(&scenario, &config);
@@ -76,7 +75,7 @@ fn cleanup(outcome: &RunOutcome) {
 }
 
 fn probe_scenario(platform: &str, steps: &str, secrets: &str) -> String {
-    let probe = bin_path("jefe-harness-probe");
+    let probe = harness_probe_path();
     format!(
         r#"{{"schema":1,"name":"e2e","platform":"{platform}",
             "terminal":{{"cols":100,"rows":30}},
@@ -104,7 +103,7 @@ fn runner_rejects_unsafe_or_duplicate_install_names_before_workspace_allocation(
         .unwrap_or_else(|err| panic!("install validation scenario should parse: {err}"));
     for names in [vec!["../escape"], vec!["tool", "tool"]] {
         let config = RunnerConfig {
-            shim_binary: bin_path("jefe-capture-shim"),
+            shim_binary: capture_shim_path(),
             installs: names
                 .into_iter()
                 .map(|name| (name.to_string(), PathBuf::from("/bin/true")))
@@ -284,7 +283,7 @@ fn capture_records_exact_process_boundary_fields() {
            {"op":"wait","source":"frame","literal":"RUN[1] OUT gh-says-hello","timeout_ms":10000},
            {"op":"assert-frame","contains":["RUN[1] EXIT 0","RUN[1] OUT gh-says-hello"],"absent":[]},
            {"op":"finish"}"#;
-    let probe = bin_path("jefe-harness-probe");
+    let probe = harness_probe_path();
     let json = format!(
         r#"{{"schema":1,"name":"cap","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
@@ -336,7 +335,7 @@ fn wait_timeout_escalates_and_reaps_hanging_process_tree() {
            {"op":"wait","source":"frame","literal":"SLOW-TOOL-STARTED","timeout_ms":10000},
            {"op":"wait","source":"frame","literal":"NEVER-PRINTED","timeout_ms":1500},
            {"op":"finish"}"#;
-    let probe = bin_path("jefe-harness-probe");
+    let probe = harness_probe_path();
     let json = format!(
         r#"{{"schema":1,"name":"hang","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
@@ -445,7 +444,7 @@ fn secrets_are_redacted_in_report_and_frames() {
 
 #[test]
 fn materialization_failure_reports_retained_workspace() {
-    let probe = bin_path("jefe-harness-probe");
+    let probe = harness_probe_path();
     let json = format!(
         r#"{{"schema":1,"name":"materialize-failure","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
@@ -544,15 +543,18 @@ fn unexpected_app_exit_fails_the_active_step_without_waiting_for_timeout() {
 
 #[test]
 fn nonzero_exit_after_observable_output_cannot_finish_green() {
+    // Release the child only after observing its output and file; otherwise
+    // the PTY reader can race the child's exit during the wait step.
     let json = format!(
         r##"{{"schema":1,"name":"nonzero-child","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
             "workspace":{{"mode":448,"dirs":[{{"path":"work","mode":493}}],
-                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf ready > ready.txt\nprintf 'WROTE\\n'\nexit 17\n"}},"mode":493}}],"env":[]}},
+                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf ready > ready.txt\nprintf 'WROTE\\n'\nIFS= read -r action && [ \"$action\" = exit ] || exit 18\nexit 17\n"}},"mode":493}}],"env":[]}},
             "steps":[
                 {{"op":"launch","argv":["${{workspace}}/work/fail.sh"],"env":[],"cwd":"work"}},
                 {{"op":"wait","source":"stdout","literal":"WROTE","timeout_ms":10000}},
                 {{"op":"assert-file","file":{{"path":"work/ready.txt","exists":true,"content":{{"utf8":"ready"}}}}}},
+                {{"op":"text","text":"exit\n"}},
                 {{"op":"finish"}}
             ],"secrets":[]}}"##,
         current_platform()
@@ -584,10 +586,11 @@ fn declared_nonzero_exit_can_finish_green() {
         r##"{{"schema":1,"name":"expected-nonzero-child","platform":"{}",
             "terminal":{{"cols":100,"rows":30}},
             "workspace":{{"mode":448,"dirs":[{{"path":"work","mode":493}}],
-                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf 'WROTE\\n'\nexit 17\n"}},"mode":493}}],"env":[]}},
+                "files":[{{"path":"work/fail.sh","content":{{"utf8":"#!/bin/sh\nprintf 'WROTE\\n'\nIFS= read -r action && [ \"$action\" = exit ] || exit 18\nexit 17\n"}},"mode":493}}],"env":[]}},
             "steps":[
                 {{"op":"launch","argv":["${{workspace}}/work/fail.sh"],"env":[],"cwd":"work"}},
                 {{"op":"wait","source":"stdout","literal":"WROTE","timeout_ms":10000}},
+                {{"op":"text","text":"exit\n"}},
                 {{"op":"finish","expected_exit_code":17}}
             ],"secrets":[]}}"##,
         current_platform()
@@ -640,7 +643,7 @@ fn owned_app_socket_cleanup_reuses_the_hermetic_launch_environment() {
     let scenario =
         parse_scenario_v1(json.as_bytes()).unwrap_or_else(|err| panic!("should parse: {err}"));
     let config = RunnerConfig {
-        shim_binary: bin_path("jefe-capture-shim"),
+        shim_binary: capture_shim_path(),
         installs: vec![("tmux".to_string(), tmux)],
     };
     let mut sentinel = Sentinel::start();
@@ -690,7 +693,7 @@ fn restart_reaps_the_owned_socket_before_launching_a_distinct_generation() {
     let scenario =
         parse_scenario_v1(json.as_bytes()).unwrap_or_else(|err| panic!("should parse: {err}"));
     let config = RunnerConfig {
-        shim_binary: bin_path("jefe-capture-shim"),
+        shim_binary: capture_shim_path(),
         installs: vec![("tmux".to_string(), tmux)],
     };
     let mut sentinel = Sentinel::start();
@@ -732,7 +735,7 @@ fn restart_socket_cleanup_failure_is_reported_without_relaunch() {
     let scenario =
         parse_scenario_v1(json.as_bytes()).unwrap_or_else(|err| panic!("should parse: {err}"));
     let config = RunnerConfig {
-        shim_binary: bin_path("jefe-capture-shim"),
+        shim_binary: capture_shim_path(),
         installs: vec![("tmux".to_string(), tmux)],
     };
     let mut sentinel = Sentinel::start();
