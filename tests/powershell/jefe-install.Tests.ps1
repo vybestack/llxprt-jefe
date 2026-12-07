@@ -548,7 +548,8 @@ try {
             $version | Should Be 'jefe 0.0.0-test'
             (Get-Sha256 (Join-Path $script:ProbeInstall 'jefe.exe')) | Should Be $hash
             (Test-Path -LiteralPath $previous) | Should Be $false
-            @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory -Filter 'package install.*' | Where-Object FullName -ne $launchDir).Count | Should Be 0
+            # -Filter uses DOS wildcard rules, where 'name.*' also matches the published 'name' directory.
+            @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' -and $_.FullName -ne $launchDir }).Count | Should Be 0
         } finally {
             try {
                 if ($events.release) { [void]$events.release.Set() }
