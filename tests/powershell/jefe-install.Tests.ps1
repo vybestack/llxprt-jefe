@@ -443,27 +443,36 @@ Describe 'Jefe version probe publication boundary' {
         (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'jefe.exe.sha256')) | Should Be "$hash  jefe.exe"
     }
 
-    It 'rejects a changed probe copy before launching or replacing a legacy install' {
-        $script:ProbeCopyMutationCount = 0
-        Mock Copy-Item {
-            param($LiteralPath, $Destination)
-            $script:ProbeCopyMutationCount++
-            Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
-            [IO.File]::AppendAllText($Destination, 'changed after copy')
-        } -ParameterFilter {
-            $sourceParent = Split-Path -Parent $LiteralPath
-            $destinationParent = Split-Path -Parent $Destination
-            $sourceParent.StartsWith("${script:ProbeInstall}.stage-", [StringComparison]::OrdinalIgnoreCase) -and
-                $destinationParent.StartsWith("${script:ProbeInstall}.probe-", [StringComparison]::OrdinalIgnoreCase) -and
-                (Split-Path -Leaf $LiteralPath) -eq 'jefe.exe' -and
-                (Split-Path -Leaf $Destination) -eq 'jefe.exe'
-        }
+    # Pester 3.x scopes a mock to its enclosing Describe or Context, not to the It, so this
+    # Context keeps the probe-copy mutation from leaking into later publication tests.
+    # Get-Sha256 is mocked instead of Copy-Item because mocking Copy-Item under Pester 3.4
+    # overflows the call stack while resolving the cmdlet's provider dynamic parameters.
+    Context 'when the probe copy changes after it is copied' {
+        It 'rejects a changed probe copy before launching or replacing a legacy install' {
+            $script:ProbeCopyMutationCount = 0
+            Mock Get-Sha256 {
+                param([string]$Path)
+                $script:ProbeCopyMutationCount++
+                [IO.File]::AppendAllText($Path, 'changed after copy')
+                $stream = [IO.File]::OpenRead($Path)
+                $hasher = [Security.Cryptography.SHA256]::Create()
+                try {
+                    return ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+                } finally {
+                    $hasher.Dispose()
+                    $stream.Dispose()
+                }
+            } -ParameterFilter {
+                (Split-Path -Parent $Path).StartsWith("${script:ProbeInstall}.probe-", [StringComparison]::OrdinalIgnoreCase) -and
+                    (Split-Path -Leaf $Path) -eq 'jefe.exe'
+            }
 
-        { Publish-Jefe $true } | Should Throw 'version probe copy checksum mismatch'
-        $script:ProbeCopyMutationCount | Should Be 1
-        (Test-Path -LiteralPath $script:ProbeMarker) | Should Be $false
-        (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'previous.txt')) | Should Be 'previous install'
-        @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' }).Count | Should Be 0
+            { Publish-Jefe $true } | Should Throw 'version probe copy checksum mismatch'
+            $script:ProbeCopyMutationCount | Should Be 1
+            (Test-Path -LiteralPath $script:ProbeMarker) | Should Be $false
+            (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'previous.txt')) | Should Be 'previous install'
+            @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' }).Count | Should Be 0
+        }
     }
 
     It 'retains the version failure diagnostic and does not publish' {
