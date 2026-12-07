@@ -41,7 +41,7 @@ const EXIT_USAGE: u8 = 2;
 /// # Errors
 /// Reported via the returned `ExitCode` and stderr text, not `Result`, because
 /// this is the process entry point.
-#[must_use]
+#[must_use = "the caller must propagate the command exit status"]
 pub fn run(argv: &[String]) -> ExitCode {
     let Some(command) = argv.first() else {
         usage();

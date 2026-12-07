@@ -8,17 +8,37 @@ New-Item -ItemType Directory -Force -Path $script:TestRoot | Out-Null
 $fixtureSource = @'
 using System;
 using System.IO;
+using System.Threading;
 public static class FixtureJefe {
     public static int Main(string[] args) {
         if (args.Length != 1 || args[0] != "--version") { return 2; }
         var marker = Environment.GetEnvironmentVariable("JEFE_TEST_LAUNCH_MARKER");
-        if (!String.IsNullOrEmpty(marker)) { File.WriteAllText(marker, "launched"); }
+        if (!String.IsNullOrEmpty(marker)) { File.WriteAllText(marker, typeof(FixtureJefe).Assembly.Location); }
+        var hold = Environment.GetEnvironmentVariable("JEFE_TEST_PROBE_EVENT");
+        if (!String.IsNullOrEmpty(hold)) {
+            using (var launch = EventWaitHandle.OpenExisting(hold + "-launch"))
+            using (var held = EventWaitHandle.OpenExisting(hold + "-held")) {
+                launch.Set();
+                if (!held.WaitOne(15000)) {
+                    Console.WriteLine("version directory holder did not acknowledge launch");
+                    return 24;
+                }
+            }
+        }
+        if (Environment.GetEnvironmentVariable("JEFE_TEST_FAIL_VERSION") == "1") {
+            Console.WriteLine("test version failure");
+            return 23;
+        }
         Console.WriteLine("jefe 0.0.0-test");
         return 0;
     }
 }
 '@
-Add-Type -TypeDefinition $fixtureSource -OutputAssembly $script:FixtureExe -OutputType ConsoleApplication
+$fixtureType = Add-Type -TypeDefinition $fixtureSource -OutputAssembly $script:FixtureExe -OutputType ConsoleApplication -PassThru -ErrorAction Stop
+
+# Use the path spelling reported by the executable for every fixture path comparison.
+$script:FixtureExe = $fixtureType.Assembly.Location
+$script:TestRoot = Split-Path -Parent $script:FixtureExe
 
 $tokens = $null
 $parseErrors = $null
@@ -390,6 +410,162 @@ Describe 'Jefe staged checksum verification' {
 
         { New-StagedInstall $script:ChecksumStage $false } | Should Throw 'invalid checksum'
         (Test-Path -LiteralPath $script:LaunchMarker) | Should Be $false
+    }
+}
+
+Describe 'Jefe version probe publication boundary' {
+    BeforeEach {
+        $script:ProbeRoot = New-TestDirectory 'release probe'
+        $script:ProbeSource = Join-Path $script:ProbeRoot 'package extracted'
+        $script:ProbeInstall = Join-Path $script:ProbeRoot 'package install'
+        $script:ProbeMarker = Join-Path $script:ProbeRoot 'launch.txt'
+        New-TestPackage $script:ProbeSource
+        Write-TestOwnerMarker $script:ProbeInstall $false
+        Set-Content -LiteralPath (Join-Path $script:ProbeInstall 'previous.txt') -Value 'previous install'
+        Set-InstallerDirectories $script:ProbeInstall $script:ProbeSource
+        $env:JEFE_TEST_LAUNCH_MARKER = $script:ProbeMarker
+    }
+
+    AfterEach {
+        Remove-Item env:JEFE_TEST_LAUNCH_MARKER, env:JEFE_TEST_FAIL_VERSION -ErrorAction SilentlyContinue
+    }
+
+    It 'publishes the verified package after launching a private sibling copy' {
+        $hash = Get-Sha256 (Join-Path $script:ProbeSource 'jefe.exe')
+        "$hash  jefe.exe" | Set-Content -LiteralPath (Join-Path $script:ProbeSource 'jefe.exe.sha256') -Encoding ASCII
+
+        (Publish-Jefe $true) | Should Be 'jefe 0.0.0-test'
+
+        $launch = Get-Content -LiteralPath $script:ProbeMarker -Raw
+        $launch | Should Match ('^' + [regex]::Escape("$script:ProbeInstall.probe-") + '[^\\/]+[\\/]jefe\.exe$')
+        (Test-Path -LiteralPath (Split-Path -Parent $launch)) | Should Be $false
+        (Get-Sha256 (Join-Path $script:ProbeInstall 'jefe.exe')) | Should Be $hash
+        (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'jefe.exe.sha256')) | Should Be "$hash  jefe.exe"
+    }
+
+    # Pester 3.x scopes a mock to its enclosing Describe or Context, not to the It, so this
+    # Context keeps the probe-copy mutation from leaking into later publication tests.
+    # Get-Sha256 is mocked instead of Copy-Item because mocking Copy-Item under Pester 3.4
+    # overflows the call stack while resolving the cmdlet's provider dynamic parameters.
+    Context 'when the probe copy changes after it is copied' {
+        It 'rejects a changed probe copy before launching or replacing a legacy install' {
+            $script:ProbeCopyMutationCount = 0
+            Mock Get-Sha256 {
+                param([string]$Path)
+                $script:ProbeCopyMutationCount++
+                [IO.File]::AppendAllText($Path, 'changed after copy')
+                $stream = [IO.File]::OpenRead($Path)
+                $hasher = [Security.Cryptography.SHA256]::Create()
+                try {
+                    return ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+                } finally {
+                    $hasher.Dispose()
+                    $stream.Dispose()
+                }
+            } -ParameterFilter {
+                (Split-Path -Parent $Path).StartsWith("${script:ProbeInstall}.probe-", [StringComparison]::OrdinalIgnoreCase) -and
+                    (Split-Path -Leaf $Path) -eq 'jefe.exe'
+            }
+
+            { Publish-Jefe $true } | Should Throw 'version probe copy checksum mismatch'
+            $script:ProbeCopyMutationCount | Should Be 1
+            (Test-Path -LiteralPath $script:ProbeMarker) | Should Be $false
+            (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'previous.txt')) | Should Be 'previous install'
+            @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' }).Count | Should Be 0
+        }
+    }
+
+    It 'retains the version failure diagnostic and does not publish' {
+        $env:JEFE_TEST_FAIL_VERSION = '1'
+
+        { Publish-Jefe $true } | Should Throw 'staged jefe.exe failed --version with exit 23: test version failure'
+        $launch = Get-Content -LiteralPath $script:ProbeMarker -Raw
+        $launch | Should Match ('^' + [regex]::Escape("$script:ProbeInstall.probe-") + '[^\\/]+[\\/]jefe\.exe$')
+        (Get-Content -LiteralPath (Join-Path $script:ProbeInstall 'previous.txt')) | Should Be 'previous install'
+        @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' }).Count | Should Be 0
+    }
+
+    It 'publishes while a child holds the version launch directory as its native current directory' {
+        $ErrorActionPreference = 'Stop'
+        $priorEvent = $env:JEFE_TEST_PROBE_EVENT
+        $events = @{}
+        $holder = $null
+        try {
+            $env:JEFE_TEST_PROBE_EVENT = 'Local\jefe-pester-probe-' + [Guid]::NewGuid().ToString('N')
+            foreach ($name in 'launch', 'held', 'release') {
+                $events[$name] = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, "$env:JEFE_TEST_PROBE_EVENT-$name")
+            }
+            # The fixture cannot return from --version until the child has entered the actual launch directory.
+            $holder = Start-InstallerChild @'
+$ErrorActionPreference = 'Stop'
+$launch = [Threading.EventWaitHandle]::OpenExisting("$env:JEFE_TEST_PROBE_EVENT-launch")
+$held = [Threading.EventWaitHandle]::OpenExisting("$env:JEFE_TEST_PROBE_EVENT-held")
+$release = [Threading.EventWaitHandle]::OpenExisting("$env:JEFE_TEST_PROBE_EVENT-release")
+try {
+    switch ([Threading.WaitHandle]::WaitAny(@($release, $launch), 30000)) {
+        0 { return }
+        1 {
+            $directory = Split-Path -Parent ([IO.File]::ReadAllText($env:JEFE_TEST_LAUNCH_MARKER))
+            [Environment]::CurrentDirectory = $directory
+            if ([Environment]::CurrentDirectory -ne $directory) { throw 'could not enter version launch directory' }
+            [void]$held.Set()
+            if (-not $release.WaitOne(60000)) { throw 'version directory holder release timed out' }
+        }
+        default { throw 'version fixture did not signal launch' }
+    }
+} finally {
+    $launch.Dispose()
+    $held.Dispose()
+    $release.Dispose()
+}
+'@
+            $hash = Get-Sha256 (Join-Path $script:ProbeSource 'jefe.exe')
+            "$hash  jefe.exe" | Set-Content -LiteralPath (Join-Path $script:ProbeSource 'jefe.exe.sha256') -Encoding ASCII
+            $owner = Join-Path $script:ProbeInstall '.jefe-installed'
+            $previous = Join-Path $script:ProbeInstall 'previous.txt'
+            $oldOwner = Get-Sha256 $owner
+            try {
+                $version = Publish-Jefe $true
+            } catch {
+                if ($events.held.WaitOne(0) -and -not $holder.HasExited) {
+                    $heldDir = Split-Path -Parent ([IO.File]::ReadAllText($script:ProbeMarker))
+                    $moveTarget = $_.TargetObject
+                    if ($moveTarget -is [IO.DirectoryInfo]) { $moveTarget = $moveTarget.FullName }
+                    if ($heldDir -like "$script:ProbeInstall.stage-*" -and $moveTarget -eq $heldDir) {
+                        (Get-Sha256 $owner) | Should Be $oldOwner
+                        (Get-Content -LiteralPath $previous) | Should Be 'previous install'
+                        @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory -Filter 'package install.backup-*').Count | Should Be 0
+                        Write-Host "Stage move failed while held: $heldDir; prior install restored; HRESULT $('0x{0:X8}' -f $_.Exception.HResult)"
+                    }
+                }
+                throw
+            }
+            $events.held.WaitOne(0) | Should Be $true
+            $holder.HasExited | Should Be $false
+            $launchDir = Split-Path -Parent ([IO.File]::ReadAllText($script:ProbeMarker))
+            $launchDir | Should Match ('^' + [regex]::Escape("$script:ProbeInstall.probe-") + '[^\\/]+$')
+            (Test-Path -LiteralPath $launchDir -PathType Container) | Should Be $true
+            $version | Should Be 'jefe 0.0.0-test'
+            (Get-Sha256 (Join-Path $script:ProbeInstall 'jefe.exe')) | Should Be $hash
+            (Test-Path -LiteralPath $previous) | Should Be $false
+            # -Filter uses DOS wildcard rules, where 'name.*' also matches the published 'name' directory.
+            @(Get-ChildItem -LiteralPath $script:ProbeRoot -Directory | Where-Object { $_.Name -like 'package install.*' -and $_.FullName -ne $launchDir }).Count | Should Be 0
+        } finally {
+            try {
+                if ($events.release) { [void]$events.release.Set() }
+                if ($holder -and -not $holder.WaitForExit(5000)) {
+                    $holder.Kill()
+                    [void]$holder.WaitForExit(5000)
+                    throw 'version directory holder did not exit on release'
+                }
+                if ($holder -and $holder.ExitCode -ne 0) { throw $holder.StandardError.ReadToEnd() }
+            } finally {
+                if ($holder) { $holder.Dispose() }
+                foreach ($event in $events.Values) { $event.Dispose() }
+                $env:JEFE_TEST_PROBE_EVENT = $priorEvent
+                Remove-Item -LiteralPath $script:ProbeRoot -Recurse -Force
+            }
+        }
     }
 }
 

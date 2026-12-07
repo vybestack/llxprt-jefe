@@ -523,10 +523,7 @@ impl AppState {
 
     /// Abandon the layout edit, leaving the draft exactly as it was.
     fn close_layout_editor(&mut self) -> bool {
-        if self.settings_state.layout_editor.take().is_none() {
-            return false;
-        }
-        true
+        self.settings_state.layout_editor.take().is_some()
     }
 
     /// The descriptor of one screen the committed registry knows.

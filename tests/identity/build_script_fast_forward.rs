@@ -32,8 +32,21 @@ fn fast_forward_rebakes_jefe_git_commit() {
     let fixture = fixture_repo();
 
     let commit_a = git_short_head(fixture.root.path());
-    let baked_a = build_and_bake(&fixture);
+    let output_a = build(&fixture);
+    assert_current_commit_directive(&output_a, &commit_a);
+    let baked_a = run_baked_commit(&fixture);
     assert_eq!(baked_a, commit_a, "first build must bake commit {commit_a}");
+
+    let noop_output = build(&fixture);
+    assert!(
+        fixture_directives(&noop_output).is_empty(),
+        "Cargo must not rerun the build script for an unchanged fixture:\n{noop_output}"
+    );
+    assert_eq!(
+        run_baked_commit(&fixture),
+        commit_a,
+        "a no-op build must keep the first baked commit"
+    );
 
     // Fast-forward exactly like a pull: move the branch ref and the worktree
     // while `.git/HEAD` and the build script stay byte-identical.
@@ -55,33 +68,34 @@ fn fast_forward_rebakes_jefe_git_commit() {
         "fixture must advance to a distinct commit"
     );
 
-    let baked_b = build_and_bake(&fixture);
+    let build_output = build(&fixture);
+    assert_current_commit_directive(&build_output, &commit_b);
+    let baked_b = run_baked_commit(&fixture);
     assert_eq!(
         baked_b, commit_b,
         "rebuilt binary must report {commit_b}; JEFE_GIT_COMMIT stayed stale at {baked_a}"
     );
 
-    assert_watches_resolved_paths(&fixture);
+    assert_watches_resolved_paths(&fixture_directives(&build_output));
 }
 
 /// A2: the emitted watch list names the resolved HEAD file and the resolved
 /// loose branch-ref file.
-fn assert_watches_resolved_paths(fixture: &Fixture) {
-    let output = build_script_output(fixture);
+fn assert_watches_resolved_paths(output: &[&str]) {
     let watches = |path: &Path| {
-        output.lines().any(|line| {
+        output.iter().any(|line| {
             line.strip_prefix("cargo:rerun-if-changed=")
                 .is_some_and(|watched| Path::new(watched).ends_with(path))
         })
     };
     assert!(
         watches(Path::new(".git/HEAD")),
-        "watch list must contain the resolved HEAD file\n{output}"
+        "watch list must contain the resolved HEAD file\n{output:?}"
     );
     let branch_ref = Path::new(".git/refs/heads").join(FIXTURE_BRANCH);
     assert!(
         watches(&branch_ref),
-        "watch list must contain the resolved branch-ref file\n{output}"
+        "watch list must contain the resolved branch-ref file\n{output:?}"
     );
 }
 
@@ -272,16 +286,11 @@ fn fixture_manifest() -> String {
     )
 }
 
-fn build_and_bake(fixture: &Fixture) -> String {
-    build(fixture);
-    run_baked_commit(fixture)
-}
-
-fn build(fixture: &Fixture) {
+fn build(fixture: &Fixture) -> String {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut command = Command::new(cargo);
     command
-        .args(["build", "--offline"])
+        .args(["build", "--offline", "-vv"])
         .arg("--target-dir")
         .arg(fixture.target.path())
         .current_dir(fixture.root.path());
@@ -295,9 +304,32 @@ fn build(fixture: &Fixture) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8(output.stdout).test_unwrap("nested Cargo verbose stdout")
 }
 
-/// Cargo- and rustc-inherited variables that could redirect the nested build
+fn fixture_directives(output: &str) -> Vec<&str> {
+    let prefix = format!("[{FIXTURE_PACKAGE} 0.1.0] ");
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix(&prefix))
+        .collect()
+}
+
+fn assert_current_commit_directive(output: &str, expected_commit: &str) {
+    let expected = format!("cargo:rustc-env=JEFE_GIT_COMMIT={expected_commit}");
+    let directives = fixture_directives(output);
+    let commit_directives: Vec<_> = directives
+        .iter()
+        .filter(|directive| directive.starts_with("cargo:rustc-env=JEFE_GIT_COMMIT="))
+        .copied()
+        .collect();
+    assert_eq!(
+        commit_directives,
+        [expected.as_str()],
+        "this Cargo invocation must emit exactly the current commit directive; all fixture directives: {directives:?}\n{output}"
+    );
+}
+
 /// away from the fixture's isolated target directory.
 fn inherited_build_env_keys() -> Vec<String> {
     let mut keys: Vec<String> = std::env::vars()
@@ -331,33 +363,6 @@ fn run_baked_commit(fixture: &Fixture) -> String {
     );
     let stdout = String::from_utf8(output.stdout).test_unwrap("fixture binary stdout");
     stdout.trim().to_owned()
-}
-
-/// Read cargo's build-script output file, which records the emitted
-/// `cargo:` directives from the fixture's build script runs.
-fn build_script_output(fixture: &Fixture) -> String {
-    let build_root = fixture.target.path().join("debug").join("build");
-    let entries = std::fs::read_dir(&build_root).test_unwrap("read fixture build directory");
-    for entry in entries {
-        let entry = entry.test_unwrap("read fixture build directory entry");
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(FIXTURE_PACKAGE)
-        {
-            continue;
-        }
-        let candidate = entry.path().join("output");
-        if let Ok(text) = std::fs::read_to_string(&candidate)
-            && text.contains("JEFE_GIT_COMMIT")
-        {
-            return text;
-        }
-    }
-    panic!(
-        "no build-script output naming JEFE_GIT_COMMIT under {}",
-        build_root.display()
-    );
 }
 
 fn git_short_head(dir: &Path) -> String {
