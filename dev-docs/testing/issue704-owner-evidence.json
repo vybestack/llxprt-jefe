@@ -20,7 +20,7 @@
     },
     {
       "path": "dev-docs/testing/scenario-execution-manifest.json",
-      "sha256": "e3d6b5de5c0e3782d5e1e92f1311da7b242211dd257c75b64c3d4fe68ac6691f",
+      "sha256": "50ad390065d820e2f835454d180d919a4369d0cf94e3dbec9455cf29b57ffd57",
       "mode": "100644",
       "criteria": [
         "CWR1-10"
@@ -28,7 +28,7 @@
     },
     {
       "path": "dev-docs/testing/scenario-owner-evidence.json",
-      "sha256": "fcdeddf6646c13df32b2762985cca6919418a0ca21935487420e774ec1e036e6",
+      "sha256": "c647638e6a330daf4e5af91209b44b98271642f8a229f70b11575bb27f91e53f",
       "mode": "100644",
       "criteria": [
         "CWR1-10"

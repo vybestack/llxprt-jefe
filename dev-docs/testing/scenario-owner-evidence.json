@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "scenario_manifest_sha256": "e3d6b5de5c0e3782d5e1e92f1311da7b242211dd257c75b64c3d4fe68ac6691f",
+  "scenario_manifest_sha256": "50ad390065d820e2f835454d180d919a4369d0cf94e3dbec9455cf29b57ffd57",
   "scenarios": [
     {
       "path": "dev-docs/tmux-scenarios/actions-mode.json",
@@ -1558,6 +1558,30 @@
       "command": "tmux_scenario --scenario dev-docs/tmux-scenarios/settings-screens-unavailable.json --install jefe=cargo-bin:jefe --install tmux=repo:scripts/harness-tmux-shim.sh --install tmux-real=host-path:tmux"
     },
     {
+      "path": "dev-docs/tmux-scenarios/shared-workdir-agents.json",
+      "sha256": "ec645d06d88f272cd57a69b56c4f3effb8b679458c388c901121e2081b813daa",
+      "mode": "100644",
+      "criteria": [
+        "CW00B-02",
+        "CW00B-04"
+      ],
+      "platform": "macos",
+      "ci_job": "tui_scenarios_macos",
+      "command": "tmux_scenario --scenario dev-docs/tmux-scenarios/shared-workdir-agents.json --install jefe=cargo-bin:jefe --install tmux=repo:scripts/harness-tmux-shim.sh --install tmux-real=host-path:tmux"
+    },
+    {
+      "path": "dev-docs/tmux-scenarios/shared-workdir-reattach.json",
+      "sha256": "93f9fc00e82f34f954a2d9e1eab7bfd5bf97d279cbb210285142cef71fd9fe6b",
+      "mode": "100644",
+      "criteria": [
+        "CW00B-02",
+        "CW00B-04"
+      ],
+      "platform": "macos",
+      "ci_job": "tui_scenarios_macos",
+      "command": "tmux_scenario --scenario dev-docs/tmux-scenarios/shared-workdir-reattach.json --install jefe=cargo-bin:jefe --install tmux=repo:scripts/harness-tmux-shim.sh --install tmux-real=host-path:tmux"
+    },
+    {
       "path": "dev-docs/tmux-scenarios/startup-quit.json",
       "sha256": "6b02d7c1422a697a8ad4adbe9ff27033802afd925c0bdb143aa2c68422ec49a2",
       "mode": "100644",
@@ -2215,7 +2239,7 @@
     },
     {
       "path": "dev-docs/testing/scenario-execution-manifest.json",
-      "sha256": "e3d6b5de5c0e3782d5e1e92f1311da7b242211dd257c75b64c3d4fe68ac6691f",
+      "sha256": "50ad390065d820e2f835454d180d919a4369d0cf94e3dbec9455cf29b57ffd57",
       "mode": "100644",
       "criteria": [
         "CW00B-01",
@@ -2234,6 +2258,15 @@
         "CW00B-05",
         "CW00B-06",
         "CW00B-08"
+      ]
+    },
+    {
+      "path": "dev-docs/tmux-scenarios/shared-workdir-reattach.json",
+      "sha256": "93f9fc00e82f34f954a2d9e1eab7bfd5bf97d279cbb210285142cef71fd9fe6b",
+      "mode": "100644",
+      "criteria": [
+        "CW00B-02",
+        "CW00B-04"
       ]
     },
     {
@@ -3713,6 +3746,8 @@
         "dev-docs/tmux-scenarios/settings-screens-recovery.json",
         "dev-docs/tmux-scenarios/settings-screens-small.json",
         "dev-docs/tmux-scenarios/settings-screens-unavailable.json",
+        "dev-docs/tmux-scenarios/shared-workdir-agents.json",
+        "dev-docs/tmux-scenarios/shared-workdir-reattach.json",
         "dev-docs/tmux-scenarios/startup-quit.json",
         "dev-docs/tmux-scenarios/terminal-manager.json",
         "dev-docs/tmux-scenarios/terminal-scrollback.json",
@@ -4015,6 +4050,8 @@
         "dev-docs/tmux-scenarios/settings-screens-recovery.json",
         "dev-docs/tmux-scenarios/settings-screens-small.json",
         "dev-docs/tmux-scenarios/settings-screens-unavailable.json",
+        "dev-docs/tmux-scenarios/shared-workdir-agents.json",
+        "dev-docs/tmux-scenarios/shared-workdir-reattach.json",
         "dev-docs/tmux-scenarios/startup-quit.json",
         "dev-docs/tmux-scenarios/terminal-manager.json",
         "dev-docs/tmux-scenarios/terminal-scrollback.json",

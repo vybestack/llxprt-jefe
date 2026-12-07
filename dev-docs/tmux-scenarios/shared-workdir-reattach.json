@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "name": "issue784-shared-workdir-reattach",
+  "platform": "macos",
+  "terminal": {
+    "cols": 110,
+    "rows": 36
+  },
+  "workspace": {
+    "mode": 448,
+    "dirs": [
+      {
+        "path": "config",
+        "mode": 448
+      },
+      {
+        "path": "work",
+        "mode": 448
+      },
+      {
+        "path": "sockets",
+        "mode": 448
+      }
+    ],
+    "files": [
+      {
+        "path": "work/prove-reattach.sh",
+        "content": {
+          "utf8": "#!/bin/sh\nset -eu\nroot=$1\nsocket=$root/sockets/issue784.sock\nconfig=$root/config\nwork=$root/work/shared-checkout\n/bin/mkdir -p \"$root/sockets\" \"$config\" \"$work\" \"$root/home\"\nexport HOME=$root/home JEFE_CONFIG_DIR=$config JEFE_SOCKET_PATH=$socket\nexport RUST_BACKTRACE=1\ncleanup() {\n  tmux -f /dev/null -S \"$socket\" kill-server >/dev/null 2>&1 || true\n}\ntrap cleanup EXIT HUP INT TERM\n\nwait_for() {\n  tries=0\n  while [ \"$tries\" -lt 300 ]; do\n    if \"$@\"; then return 0; fi\n    tries=$((tries + 1))\n    /bin/sleep 0.05\n  done\n  return 1\n}\nassert_session() { tmux -f /dev/null -S \"$socket\" has-session -t \"$1\" >/dev/null 2>&1; }\nassert_worker() {\n  session=$1 expected_pid=$2 expected_start=$3 receipt=$4 expected_marker=$5 other_marker=$6\n  pane=$(tmux -f /dev/null -S \"$socket\" display-message -p -t \"$session\" '#{pane_id}')\n  pid=$(tmux -f /dev/null -S \"$socket\" display-message -p -t \"$session\" '#{pane_pid}')\n  test \"$pid\" = \"$expected_pid\"\n  id=${session#jefe-agent-}\n  expected_pane=$(/bin/cat \"$root/$id.pane\")\n  test \"$pane\" = \"$expected_pane\"\n  current_start=$(/bin/ps -p \"$pid\" -o lstart= | /usr/bin/sed 's/^ *//')\n  test \"$current_start\" = \"$expected_start\"\n  test \"$(/bin/cat \"$receipt\")\" = \"$expected_pid\n$session\"\n  test \"$(/usr/bin/wc -l < \"$receipt\" | /usr/bin/tr -d ' ')\" = 2\n  cwd=$(tmux -f /dev/null -S \"$socket\" display-message -p -t \"$session\" '#{pane_current_path}')\n  test \"$(cd \"$cwd\" && pwd -P)\" = \"$(cd \"$work\" && pwd -P)\"\n  pane_text=$(tmux -f /dev/null -S \"$socket\" capture-pane -p -t \"$session\")\n  printf '%s\\n' \"$pane_text\" | /usr/bin/grep -F \"$expected_marker\" >/dev/null\n  ! printf '%s\\n' \"$pane_text\" | /usr/bin/grep -F \"$other_marker\" >/dev/null\n}\nstart_worker() {\n  id=$1 marker=$2\n  session=\"jefe-agent-$id\"\n  receipt=$root/$id.receipt\n  tmux -f /dev/null -S \"$socket\" new-session -d -s \"$session\" -c \"$work\" /bin/sh -c \"printf '%s\\\\n' '$marker'; printf '%s\\\\n%s\\\\n' \\\"\\$\\$\\\" '$session' >> '$receipt'; exec /bin/sleep 300\"\n  i=0\n  while [ ! -s \"$receipt\" ] && [ \"$i\" -lt 300 ]; do /bin/sleep 0.05; i=$((i + 1)); done\n  test -s \"$receipt\"\n  worker_pid=$(/usr/bin/sed -n '1p' \"$receipt\")\n  worker_start=$(/bin/ps -p \"$worker_pid\" -o lstart= | /usr/bin/sed 's/^ *//')\n  worker_pane=$(tmux -f /dev/null -S \"$socket\" display-message -p -t \"$session\" '#{pane_id}')\n  printf '%s\\n' \"$worker_pid\" > \"$root/$id.pid\"\n  printf '%s\\n' \"$worker_start\" > \"$root/$id.start\"\n  printf '%s\\n' \"$worker_pane\" > \"$root/$id.pane\"\n  printf '%s\\n' \"$session\" > \"$root/$id.session\"\n}\nstart_worker one WORKER_MARKER_ONE\nstart_worker two WORKER_MARKER_TWO\n\npid_one=$(/bin/cat \"$root/one.pid\")\npid_two=$(/bin/cat \"$root/two.pid\")\nstart_one=$(/bin/cat \"$root/one.start\")\nstart_two=$(/bin/cat \"$root/two.start\")\npane_one=$(/bin/cat \"$root/one.pane\")\npane_two=$(/bin/cat \"$root/two.pane\")\n/bin/cat > \"$config/state.json\" <<EOF\n{\n  \"state_schema\": 2,\n  \"revision\": 1,\n  \"repositories\": [{\"id\":\"repo.shared\",\"location\":{\"local_path\":\"$work\"},\"display_name\":\"shared-workdir\",\"agent_defaults\":{\"type_id\":\"core.llxprt\",\"values\":{}}}],\n  \"agents\": [\n    {\"id\":\"agent-one\",\"repository_id\":\"repo.shared\",\"type_id\":\"core.llxprt\",\"values\":{\"name\":{\"type\":\"string\",\"value\":\"agent-one\"},\"display-id\":{\"type\":\"string\",\"value\":\"agent-one\"},\"work-dir\":{\"type\":\"string\",\"value\":\"$work\"},\"origin\":{\"type\":\"string\",\"value\":\"persistent\"}},\"launch_signature\":{\"version\":1,\"definition_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"typed_value_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"target_fingerprint\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"runtime\":{\"session_id\":\"jefe-agent-one\",\"invocation_generation\":1,\"last_known\":\"running\",\"pane_identity\":{\"pid\":$pid_one,\"started_at\":null},\"worker_identity\":{\"pid\":$pid_one,\"started_at\":null}}},\n    {\"id\":\"agent-two\",\"repository_id\":\"repo.shared\",\"type_id\":\"core.llxprt\",\"values\":{\"name\":{\"type\":\"string\",\"value\":\"agent-two\"},\"display-id\":{\"type\":\"string\",\"value\":\"agent-two\"},\"work-dir\":{\"type\":\"string\",\"value\":\"$work\"},\"origin\":{\"type\":\"string\",\"value\":\"persistent\"}},\"launch_signature\":{\"version\":1,\"definition_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"typed_value_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"target_fingerprint\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"runtime\":{\"session_id\":\"jefe-agent-two\",\"invocation_generation\":1,\"last_known\":\"running\",\"pane_identity\":{\"pid\":$pid_two,\"started_at\":null},\"worker_identity\":{\"pid\":$pid_two,\"started_at\":null}}}\n  ],\n  \"selection\":{\"repository_id\":\"repo.shared\",\"agent_id\":\"agent-one\",\"screen_id\":\"core.dashboard\"},\n  \"last_selected_agent_by_repo\":{\"repo.shared\":\"agent-one\"},\n  \"preferences\":{\"hide_idle_repositories\":false,\"pane_focus\":\"agents\",\"terminal_focused\":false,\"repository_preferences\":{}},\n  \"dormant_records\":[]\n}\nEOF\n\nassert_worker jefe-agent-one \"$pid_one\" \"$start_one\" \"$root/one.receipt\" WORKER_MARKER_ONE WORKER_MARKER_TWO\nassert_worker jefe-agent-two \"$pid_two\" \"$start_two\" \"$root/two.receipt\" WORKER_MARKER_TWO WORKER_MARKER_ONE\nsessions_before=$(tmux -f /dev/null -S \"$socket\" list-sessions -F '#{session_name}' | /usr/bin/sort)\nprintf '%s\\n' \"$sessions_before\" | /usr/bin/grep -Fx 'jefe-agent-one' >/dev/null\nprintf '%s\\n' \"$sessions_before\" | /usr/bin/grep -Fx 'jefe-agent-two' >/dev/null\ntest \"$(printf '%s\\n' \"$sessions_before\" | /usr/bin/wc -l | /usr/bin/tr -d ' ')\" = 2\n\nlaunch_jefe() {\n  label=$1\n  tmux -f /dev/null -S \"$socket\" new-session -d -s \"issue784-$label\" -c \"$work\" jefe --config \"$config\"\n  i=0\n  while [ \"$i\" -lt 300 ]; do\n    current=$(tmux -f /dev/null -S \"$socket\" display-message -p -t \"issue784-$label\" '#{pane_current_command}' 2>/dev/null || true)\n    [ \"$current\" = jefe ] && return 0\n    i=$((i + 1)); /bin/sleep 0.05\n  done\n  return 1\n}\nassert_ui_for() {\n  label=$1\n  ui_session=\"issue784-$label\"\n  i=0\n  while [ \"$i\" -lt 300 ]; do\n    frame=$(tmux -f /dev/null -S \"$socket\" capture-pane -p -t \"$ui_session\")\n    printf '%s\\n' \"$frame\" | /usr/bin/grep -F '2/2 running' >/dev/null && break\n    i=$((i + 1)); /bin/sleep 0.05\n  done\n  printf '%s\\n' \"$frame\" | /usr/bin/grep -F '2/2 running' >/dev/null\n  tmux -f /dev/null -S \"$socket\" send-keys -t \"$ui_session\" Up\n  for id in one two; do\n    if [ \"$id\" = one ]; then row=agent-one marker=WORKER_MARKER_ONE wrong=WORKER_MARKER_TWO; else row=agent-two marker=WORKER_MARKER_TWO wrong=WORKER_MARKER_ONE; tmux -f /dev/null -S \"$socket\" send-keys -t \"$ui_session\" Down; fi\n    i=0\n    while [ \"$i\" -lt 300 ]; do\n      frame=$(tmux -f /dev/null -S \"$socket\" capture-pane -p -t \"$ui_session\")\n      printf '%s\\n' \"$frame\" | /usr/bin/grep -F \">> * $row\" >/dev/null && break\n      i=$((i + 1)); /bin/sleep 0.05\n    done\n    printf '%s\\n' \"$frame\" | /usr/bin/grep -F \">> * $row\" >/dev/null\n    tmux -f /dev/null -S \"$socket\" send-keys -t \"$ui_session\" t\n    i=0\n    while [ \"$i\" -lt 40 ]; do\n      frame=$(tmux -f /dev/null -S \"$socket\" capture-pane -p -t \"$ui_session\")\n      printf '%s\\n' \"$frame\" | /usr/bin/grep -F \"$marker\" >/dev/null && break\n      i=$((i + 1)); /bin/sleep 0.05\n    done\n    printf '%s\\n' \"$frame\" | /usr/bin/grep -F \"$marker\" >/dev/null\n    if printf '%s\\n' \"$frame\" | /usr/bin/grep -F \"$wrong\" >/dev/null; then echo \"CROSSED_MARKER_NEGATIVE_CONTROL_FAILED:$row\" >&2; return 1; fi\n    tmux -f /dev/null -S \"$socket\" send-keys -t \"$ui_session\" F12\n  done\n  tmux -f /dev/null -S \"$socket\" send-keys -t \"$ui_session\" q q q\n  i=0\n  while tmux -f /dev/null -S \"$socket\" has-session -t \"$ui_session\" >/dev/null 2>&1 && [ \"$i\" -lt 300 ]; do i=$((i + 1)); /bin/sleep 0.05; done\n  ! tmux -f /dev/null -S \"$socket\" has-session -t \"$ui_session\" >/dev/null 2>&1\n}\nlaunch_jefe first\nassert_ui_for first\nassert_worker jefe-agent-one \"$pid_one\" \"$start_one\" \"$root/one.receipt\" WORKER_MARKER_ONE WORKER_MARKER_TWO\nassert_worker jefe-agent-two \"$pid_two\" \"$start_two\" \"$root/two.receipt\" WORKER_MARKER_TWO WORKER_MARKER_ONE\nlaunch_jefe second\nassert_ui_for second\nassert_worker jefe-agent-one \"$pid_one\" \"$start_one\" \"$root/one.receipt\" WORKER_MARKER_ONE WORKER_MARKER_TWO\nassert_worker jefe-agent-two \"$pid_two\" \"$start_two\" \"$root/two.receipt\" WORKER_MARKER_TWO WORKER_MARKER_ONE\nsessions_after=$(tmux -f /dev/null -S \"$socket\" list-sessions -F '#{session_name}' | /usr/bin/sort)\ntest \"$sessions_after\" = \"$sessions_before\"\nprintf 'ISSUE784 REATTACH EVIDENCE: two Jefe TUI sessions restored both shared-workdir rows; selected outer UI showed only its worker marker; original pane, PID, process start, cwd and append-only receipts remained unchanged; crossed-marker negative control stayed RED; no worker sessions were added. Seeded process identity is legacy PID-only, so identity verification begins with captured native process-start evidence before the first Jefe session.\\n'\n"
+        },
+        "mode": 493
+      }
+    ],
+    "env": []
+  },
+  "steps": [
+    {
+      "op": "launch",
+      "argv": [
+        "/bin/sh",
+        "${workspace}/work/prove-reattach.sh",
+        "${workspace}"
+      ],
+      "env": [],
+      "cwd": "work"
+    },
+    {
+      "op": "wait",
+      "source": "stdout",
+      "literal": "ISSUE784 REATTACH EVIDENCE:",
+      "timeout_ms": 30000
+    },
+    {
+      "op": "finish"
+    }
+  ],
+  "secrets": []
+}
